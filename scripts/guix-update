@@ -1,0 +1,57 @@
+#!/bin/sh
+# guix-update — update Guix System, as nixos-update did on NixOS (the bar's
+# Updates pill runs it).
+#   guix-update                  fetch Guix, pull the channels, reconfigure
+#   guix-update --check          how many new Guix commits there are
+#   guix-update --check --notify the same, as a notification (weekly timer)
+# Guix's own history comes from /srv/guix, a local clone (channels.scm):
+# one `git pull` there instead of a fresh clone over a slow link.
+set -eu
+
+CONFIG=/etc/guix-config
+SRC=/srv/guix
+host=$(cat /proc/sys/kernel/hostname)
+
+check=false
+notify=false
+for a in "$@"; do
+    case "$a" in
+        --check) check=true ;;
+        --notify) notify=true ;;
+        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        *) echo "guix-update: unknown option $a" >&2; exit 2 ;;
+    esac
+done
+
+# the commit of the guix channel the current `guix pull` generation has
+current=$(guix describe -f channels 2>/dev/null \
+    | awk '/\(name .guix\)/ {g=1} g && /\(commit/ {gsub(/[()"]/, ""); print $2; exit}')
+
+if $check; then
+    git -C "$SRC" fetch -q origin master
+    if [ -z "$current" ]; then
+        n=$(git -C "$SRC" rev-list --count HEAD..origin/master)
+    else
+        n=$(git -C "$SRC" rev-list --count "$current"..origin/master)
+    fi
+    echo "$n new Guix commits"
+    if $notify && [ "$n" -gt 0 ]; then
+        notify-send -a Guix -i system-software-update "Guix updates ready" \
+            "$n new Guix commits. Run them from the bar's Updates pill (guix-update)."
+    fi
+    exit 0
+fi
+
+echo "==> Guix's source ($SRC)"
+git -C "$SRC" pull --ff-only
+git -C "$SRC" fetch -q origin keyring:keyring || true
+
+echo "==> guix pull"
+guix pull -C "$CONFIG/channels.scm"
+hash -r
+
+echo "==> reconfigure $host"
+# sudo keeps PATH, so this runs the guix just pulled, not root's
+sudo guix system reconfigure "$CONFIG/hosts/$host.scm"
+
+echo "==> done; old generations stay in GRUB's menu until 'guix system delete-generations'"

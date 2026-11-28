@@ -1,0 +1,133 @@
+#!/bin/bash
+# home-activate — run by Guix Home's activation on every boot and
+# reconfigure (pharper/home.scm). Does what stow and the mangobutter
+# installer do on Debian. Safe to re-run; never fails the activation
+# (problems are warnings).
+#   MANGOBUTTER        store path of the mangobutter package
+#   DEFAULT_WALLPAPER  store path of the default wallpaper
+#   OMARCHY_THEMES     store path of the omarchy-themes package
+set -u
+warn() { echo "home-activate: $*" >&2; }
+
+DOTFILES="$HOME/dotfiles"
+SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/mango"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/mango"
+
+# --------------------------------------------------------------------------
+# Dotfiles (stow, as in dotfiles/README.md): every package but debian and
+# systemd (no systemd here: the user services are Shepherd's, in
+# pharper/home.scm). emacs without folding, so ~/.config/systemd stays out
+# of the repo. Guix Home writes ~/.profile, which sources the dotfiles'
+# bash/.config/bash/profile.sh (branch guix_new).
+# --------------------------------------------------------------------------
+STOW_PACKAGES="bash mango mise yazi fastfetch geany thunar xdg khal khard starship vdirsyncer claude mangohud ssh"
+
+if [ -d "$DOTFILES" ]; then
+    # real folders, as on Debian: stow links the folders inside them
+    # (~/.config/mango, ...) whole, but never these, which other programs
+    # write to (mise, the mango setup, Claude Code)
+    mkdir -p "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.claude"
+    # ~/.ssh too, private: stow links only the ssh package's config into it,
+    # never the folder (keys and known_hosts would land in the repo)
+    mkdir -m 700 -p "$HOME/.ssh"
+    # files a fresh home already has would block stow's links: keep them aside
+    for f in .bashrc .bash_logout .ssh/config; do
+        if [ -f "$HOME/$f" ] && [ ! -L "$HOME/$f" ]; then
+            mv "$HOME/$f" "$HOME/$f.pre-stow"
+            echo "home-activate: moved ~/$f to ~/$f.pre-stow (dotfiles' takes its place)"
+        fi
+    done
+    # shellcheck disable=SC2086,SC2015
+    stow -d "$DOTFILES" -t "$HOME" -R $STOW_PACKAGES \
+        && stow -d "$DOTFILES" -t "$HOME" --no-folding -R emacs \
+        || warn "stow failed (see above); fix the conflict and reconfigure again"
+else
+    warn "no $DOTFILES: clone the dotfiles there (branch guix_new) and reconfigure again"
+fi
+
+# --------------------------------------------------------------------------
+# Omarchy's themes (pharper/packages.scm): their palettes beside
+# mangobutter's own in butter-themes, their previews for the theme picker
+# (Super+Shift+T), and their wallpapers linked one by one into the shared
+# wallpaper folder, beside your own (the Backgrounds tab, Super+Shift+W).
+# Links into an older build are replaced; your own files are left alone.
+# --------------------------------------------------------------------------
+if [ -n "${OMARCHY_THEMES:-}" ]; then
+    data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    mkdir -p "$data/butter-themes" "$data/wallpapers"
+    ln -sfn "$OMARCHY_THEMES/share/butter-themes/omarchy.conf" "$data/butter-themes/omarchy.conf"
+    ln -sfn "$OMARCHY_THEMES/share/omarchy-themes" "$data/omarchy-themes"
+    for l in "$data/wallpapers"/omarchy-*; do
+        [ -L "$l" ] && [ "$(readlink "$l")" != "$OMARCHY_THEMES/share/wallpapers/$(basename "$l")" ] && rm -f "$l"
+    done
+    for w in "$OMARCHY_THEMES"/share/wallpapers/*; do
+        ln -sfn "$w" "$data/wallpapers/$(basename "$w")"
+    done
+fi
+
+# --------------------------------------------------------------------------
+# mangobutter: the setup's files in ~/.local/share/mango (replaced whole
+# when the package changes, as its installer does), the generated state
+# seeded once, then mango-shell's changes on top (apply.sh)
+# --------------------------------------------------------------------------
+[ -n "${MANGOBUTTER:-}" ] || { warn "MANGOBUTTER not set"; exit 0; }
+mkdir -p "$STATE/shipped/state"
+
+if [ "$(cat "$STATE/store-source" 2>/dev/null)" != "$MANGOBUTTER" ] || [ ! -d "$SHARE/quickshell" ]; then
+    rm -rf "$SHARE"
+    mkdir -p "$SHARE"
+    cp -r "$MANGOBUTTER/share/mango/." "$SHARE/"
+    chmod -R u+w "$SHARE"
+    # apply.sh patches the fresh copy again
+    rm -f "$STATE"/*.patch.applied
+    echo "$MANGOBUTTER" > "$STATE/store-source"
+    echo "home-activate: mangobutter files installed in $SHARE"
+fi
+
+# generated files (palette, theme.conf, kitty colours, dunstrc): only
+# when missing, so a wallpaper pick is never undone
+for f in "$MANGOBUTTER"/share/mango-setup/state/*; do
+    n=$(basename "$f")
+    [ -e "$STATE/$n" ] || install -m 644 "$f" "$STATE/$n"
+done
+[ -e "$STATE/dunstrc" ] || install -m 644 "$SHARE/dunst/dunstrc" "$STATE/dunstrc"
+
+# dunst (D-Bus activated before autostart runs) and swappy configs
+if [ ! -e "$HOME/.config/dunst/dunstrc" ] || [ -L "$HOME/.config/dunst/dunstrc" ]; then
+    mkdir -p "$HOME/.config/dunst"
+    ln -sfn "$STATE/dunstrc" "$HOME/.config/dunst/dunstrc"
+fi
+if [ ! -e "$HOME/.config/swappy/config" ] || [ -L "$HOME/.config/swappy/config" ]; then
+    mkdir -p "$HOME/.config/swappy"
+    ln -sfn "$SHARE/swappy/config" "$HOME/.config/swappy/config"
+fi
+mkdir -p "$HOME/Screenshots"
+
+# wallpapers: one shared folder, linked into ~/.config/mango (dotfiles'
+# mango package skips the link); the default one when the folder is new
+mkdir -p "$HOME/.local/share/wallpapers"
+if [ -n "${DEFAULT_WALLPAPER:-}" ] && [ ! -e "$HOME/.local/share/wallpapers/mangobutter-journey.png" ]; then
+    install -m 644 "$DEFAULT_WALLPAPER" "$HOME/.local/share/wallpapers/mangobutter-journey.png"
+fi
+if [ -d "$HOME/.config/mango" ] && [ ! -e "$HOME/.config/mango/wallpaper" ]; then
+    ln -s "$HOME/.local/share/wallpapers" "$HOME/.config/mango/wallpaper"
+fi
+
+# the bar changes: Focus Timer, agents, themes, clock, layout
+if [ -x "$DOTFILES/mango-shell/apply.sh" ]; then
+    "$DOTFILES/mango-shell/apply.sh" || warn "mango-shell/apply.sh failed (see above)"
+fi
+
+# GTK coloured from the shipped palette, as the installer does, until a
+# wallpaper pick (or a theme of your own) sets one
+cur_gtk=$(sed -n 's/^gtk-theme-name=//p' "$HOME/.config/gtk-3.0/settings.ini" 2>/dev/null)
+if [ -z "$cur_gtk" ] || [ "$cur_gtk" = Orchis-Nord-Template ]; then
+    ini() { sed -n "s/^$1 *= *//p" "$STATE/colors.ini"; }
+    ansi() { awk -v k="color$1" '$1 == k {print $2}' "$STATE/kitty-theme.conf"; }
+    mkdir -p "$HOME/.config/gtk-3.0"
+    [ -f "$HOME/.config/gtk-3.0/settings.ini" ] || printf '[Settings]\ngtk-theme-name=Orchis-Nord-Template\ngtk-icon-theme-name=Colloid-Dark\n' > "$HOME/.config/gtk-3.0/settings.ini"
+    "$SHARE/scripts/gtk-theme" "$(ini background)" "$(ini background-alt)" \
+        "$(ini border)" "$(ini primary)" "$(ini alert)" "$(ansi 2)" "$(ansi 3)" "$(ansi 5)" \
+        || warn "GTK not themed yet; pick a wallpaper (Super+Shift+p)"
+fi
+exit 0
