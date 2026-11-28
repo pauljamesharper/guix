@@ -249,7 +249,12 @@ say "Store on the new disk (cow-store)"
 herd start cow-store /mnt
 
 say "Trusting nonguix's substitutes (prebuilt kernel and firmware)"
-guix archive --authorize < "$REPO/keys/nonguix.pub"
+# the key is here as well as in keys/nonguix.pub (which the system uses),
+# so this step doesn't depend on that file
+NONGUIX_KEY='(public-key (ecc (curve Ed25519) (q #C1FD53E5D4CE971933EC50C9F307AE2171A2D3B52C804642A7A35F84F3A4EA98#)))'
+printf '%s\n' "$NONGUIX_KEY" | guix archive --authorize \
+    || die "couldn't trust nonguix's key (see above)"
+echo ok
 
 # --------------------------------------------------------------------------
 # Guix's source: a shallow clone deepened in steps, each one retried on its
