@@ -48,9 +48,13 @@ Intel Wi-Fi needs. Any other live USB has none of these.
    ```
 3. Run the installer:
    ```sh
-   guix shell git -- git clone https://github.com/pauljamesharper/guix /tmp/guix
-   /tmp/guix/scripts/install.sh
+   guix shell git -- git clone https://github.com/pauljamesharper/guix ~/guix
+   bash ~/guix/scripts/install.sh
    ```
+
+   Not in `/tmp`: the install's cow-store step mounts the new disk's `/tmp`
+   over it, which hides the clone (the script moves itself out if it's
+   there).
 
 It asks the hostname and the disk (you type the disk's name to confirm),
 then the new disk passphrase, twice. From then on it runs by itself:

@@ -5,8 +5,9 @@
 # shellcheck disable=SC2015  # "a && b || die" is meant: die when any test fails
 #
 #   connect to the network (Wi-Fi: see below), then
-#   guix shell git -- git clone https://github.com/pauljamesharper/guix /tmp/guix
-#   /tmp/guix/scripts/install.sh
+#   guix shell git -- git clone https://github.com/pauljamesharper/guix ~/guix
+#   bash ~/guix/scripts/install.sh
+# (not in /tmp: the cow-store step mounts the new disk's /tmp over it)
 #
 # It asks the hostname and the disk, then WIPES that disk: 1 GiB EFI, the
 # rest LUKS2 (PBKDF2, which GRUB can unlock) with btrfs inside (@, @home,
@@ -50,6 +51,16 @@ command -v guix >/dev/null || die "no guix here: boot the nonguix installer USB"
 command -v herd >/dev/null || die "no herd here: boot the nonguix installer USB"
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 [ -f "$REPO/channels.scm" ] && [ -f "$REPO/pharper/system.scm" ] || die "can't find the repo around $0"
+
+# cow-store (below) mounts the new disk's /tmp over /tmp, which hides
+# anything in it: a clone there runs from a copy in /root instead
+case "$REPO" in
+    /tmp/*)
+        rm -rf /root/guix
+        cp -a "$REPO" /root/guix
+        echo "running from /root/guix (cow-store hides /tmp)"
+        exec bash /root/guix/scripts/install.sh "$@" ;;
+esac
 
 # git (with certificates) for the clones below, from Guix itself
 if ! command -v git >/dev/null; then
@@ -280,7 +291,7 @@ git -C /srv/guix cat-file -e "$GUIX_COMMIT^{commit}" 2>/dev/null \
 git -C /srv/guix cat-file -e "$GUIX_COMMIT^{commit}" || die "Guix commit $GUIX_COMMIT not in /srv/guix"
 
 # the channels, pinned for this install
-PINNED=/tmp/channels-pinned.scm
+PINNED=/root/channels-pinned.scm
 awk -v g="$GUIX_COMMIT" -v n="$NONGUIX_COMMIT" '
     /\(branch "master"\)/ { c++; sub(/\(branch "master"\)/, "(commit \"" (c == 1 ? g : n) "\")") }
     { print }' "$REPO/channels.scm" > "$PINNED"
