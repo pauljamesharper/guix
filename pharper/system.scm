@@ -9,6 +9,7 @@
 (define-module (pharper system)
   #:use-module (gnu)
   #:use-module (gnu system accounts)
+  #:use-module (gnu system locale)
   #:use-module (gnu system nss)
   #:use-module (gnu services)
   #:use-module (gnu services base)
@@ -366,6 +367,13 @@ EFI-UUID and LUKS-UUID are the partitions' (scripts/install.sh fills them in)."
         ;; greetd above logs in, on tty1 and tty2
         (delete gdm-service-type)
         (delete mingetty-service-type)
+        ;; console fonts only where greetd runs: a font on a tty with no
+        ;; login service (tty3-6, once mingetty is gone) fails the install
+        ;; ("console-font-tty3 requires term-tty3")
+        (console-font-service-type
+         config => (filter (lambda (tty+font)
+                             (member (car tty+font) '("tty1" "tty2")))
+                           config))
         ;; PipeWire (pharper/home.scm) serves PulseAudio clients
         (delete pulseaudio-service-type)
         (network-manager-service-type

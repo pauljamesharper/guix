@@ -72,7 +72,11 @@ then the new disk passphrase, twice. From then on it runs by itself:
   `~/src/guix`) and the dotfiles in `~/dotfiles` (`guix_new`).
 
 If it fails after the disk is set up, fix the cause and run it again: it
-finds the open disk and carries on without wiping.
+finds the open disk and carries on without wiping (give the same hostname,
+then press Enter). Fix the config in `~/guix`, the clone you ran it from:
+`/mnt/etc/guix-config` is replaced with it on every run. The config is
+checked on its own before the install, so a mistake in it shows up in
+seconds.
 
 At boot, GRUB asks the passphrase once (10–30 s to unlock) and hands the
 key to the system. Then, at the login screen, Ctrl+Alt+F2, log in as `root`

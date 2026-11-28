@@ -16,9 +16,11 @@
 # die and start over), installs, and puts this repo in /etc/guix-config and
 # the dotfiles (guix_new) in ~/dotfiles. Nothing long to type.
 #
-# If the install fails after the disk is set up (a download, a build), fix
-# what's wrong and run it again: it finds the open disk and goes on from
-# there instead of wiping it.
+# If the install fails after the disk is set up (a download, a build, an
+# error in the config), fix what's wrong IN THE REPO you ran this from
+# (~/guix, not /mnt/etc/guix-config: that copy is replaced on every run)
+# and run it again. Give the same hostname, then press Enter when it finds
+# the open disk: it goes on from there instead of wiping it.
 set -euo pipefail
 
 say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
@@ -67,6 +69,10 @@ if ! command -v git >/dev/null; then
     say "Getting git"
     exec guix shell git nss-certs -- bash "$0" "$@"
 fi
+# a re-run works as root in repos chowned to $USER_NAME at the end of the
+# last run (/srv/guix, ~/dotfiles): without this git refuses them as
+# "dubious ownership". Only for this script, nothing written to ~/.gitconfig
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 
 # --------------------------------------------------------------------------
 say "Network"
@@ -301,6 +307,8 @@ awk -v g="$GUIX_COMMIT" -v n="$NONGUIX_COMMIT" '
 say "The config (/etc/guix-config) and the dotfiles (~/dotfiles, $DOTFILES_BRANCH)"
 mkdir -p /mnt/etc
 if [ "$(readlink -f "$REPO")" != /mnt/etc/guix-config ]; then
+    # replaced on every run: edits belong in $REPO
+    [ -d /mnt/etc/guix-config ] && echo "replacing /mnt/etc/guix-config with $REPO"
     rm -rf /mnt/etc/guix-config
     cp -a "$REPO" /mnt/etc/guix-config
 fi
@@ -321,8 +329,18 @@ cd /mnt/etc/guix-config
 # keep Guix's checkouts on the disk, not in the installer's RAM
 export XDG_CACHE_HOME=/mnt/var/cache/guix-install
 mkdir -p "$XDG_CACHE_HOME"
+# Guix itself first (downloads and builds, so retried), then the config is
+# checked once on its own: a mistake in it fails in seconds with its
+# message, instead of three slow retries of the whole install
+retry 3 guix time-machine -C "$PINNED" -- describe >/dev/null \
+    || die "couldn't get Guix $GUIX_COMMIT (see above); run this again"
+echo "checking the config (hosts/$HOST.scm, pharper/*.scm)"
+guix time-machine -C "$PINNED" -- \
+    system build -d --no-grafts "hosts/$HOST.scm" >/dev/null \
+    || die "the config has an error (above). Fix it in $REPO (not in /mnt/etc/guix-config, which is replaced on every run) and run this again: the disk stays as it is."
+echo ok
 retry 3 guix time-machine -C "$PINNED" -- \
-    system init "hosts/$HOST.scm" /mnt --substitute-urls="$SUBSTITUTES" \
+    system init "hosts/$HOST.scm" /mnt --substitute-urls="$SUBSTITUTES" --fallback \
     || die "the install failed (see above). Fix it and run this again: the disk stays as it is."
 
 # the checkouts, so your first `guix pull` doesn't fetch them again
